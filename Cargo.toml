@@ -1,4 +1,6 @@
-workspace = { members = ["app"], exclude = ["demo"] }
+[workspace]
+members = ["app"]
+exclude = ["demo", "fuzz"]
 
 [package]
 name = "pic-scale-safe"
