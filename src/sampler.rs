@@ -53,6 +53,13 @@ use crate::math::{ConstPI, ConstSqrt2, Jinc};
 use num_traits::{AsPrimitive, Float, Signed};
 use std::ops::{AddAssign, MulAssign, Neg};
 
+pub(crate) fn no_weight<V: Copy + 'static>(_: V) -> V
+where
+    f32: AsPrimitive<V>,
+{
+    unreachable!();
+}
+
 #[inline(always)]
 pub(crate) fn box_weight<V: Copy + 'static>(_: V) -> V
 where
@@ -249,11 +256,8 @@ impl ResamplingFunction {
     {
         match self {
             ResamplingFunction::Bilinear => ResamplingFilter::new(bilinear, 1f32),
-            ResamplingFunction::Area => ResamplingFilter::new_area(box_weight, 0.5f32),
-            ResamplingFunction::Nearest => {
-                // Just a stab for nearest
-                ResamplingFilter::new(bilinear, 2f32)
-            }
+            ResamplingFunction::Area => ResamplingFilter::new_area(no_weight, 0f32),
+            ResamplingFunction::Nearest => ResamplingFilter::new(no_weight, 0f32),
             ResamplingFunction::Cubic => ResamplingFilter::new(cubic_spline, 2f32),
             ResamplingFunction::MitchellNetravalli => {
                 ResamplingFilter::new(mitchell_netravalli, 2f32)
