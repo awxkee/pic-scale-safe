@@ -181,9 +181,7 @@ where
 
     let mut bounds: Vec<FilterBounds> = vec![FilterBounds::new(0, 0); out_size];
 
-    let is_area = resampling_filter.is_area_filter && scale < 1.as_();
-
-    if !is_area {
+    if !resampling_filter.is_area_filter {
         let base_size: usize = (filter_base_size.as_() * filter_scale_cutoff).round().as_();
         let kernel_size = base_size;
         let filter_radius_sub_half = FractIndex {
@@ -317,10 +315,15 @@ where
         // this is necessary because weight computation is different
         // from any other func
         let inv_scale: T = 1.as_() / scale;
-        let kernel_size = 2;
+        let kernel_size = 1
+            + in_step.main.int
+            + (if in_step.main.frac > 0 || in_step.acc > 0 {
+                1
+            } else {
+                0
+            });
         let filter_radius: T = 1.as_();
         let mut weights: Vec<T> = vec![T::default(); kernel_size * out_size];
-        let mut local_filters = vec![T::default(); kernel_size];
         let mut filter_position = 0usize;
 
         // Example:
@@ -345,56 +348,37 @@ where
         let mut pos_acc = ExtFractIndex::from(in_start);
 
         for bound in bounds.iter_mut() {
-            let s_0 = pos_acc.round();
+            let s_l = pos_acc.round();
             pos_acc = pos_acc.add(in_step);
-            let s_1 = pos_acc.round();
+            let s_r = pos_acc.round();
 
-            let mut weights_sum: T = 0f32.as_();
+            let start = s_l.int;
+            let end = s_r.int.saturating_add(if s_r.frac > 0 { 1 } else { 0 });
+            debug_assert!(end - start <= kernel_size);
+            debug_assert!(s_r <= FractIndex::from(in_size));
 
-            let (start, mut end, weight0, weight1) = if s_0.int == s_1.int || s_1.frac == 0 {
-                (s_0.int, s_0.int + 1, T::one(), T::zero())
+            if start + 1 >= end {
+                // Contained by single input pixel, possibly rounded to zero width
+                *bound = FilterBounds::new(start.min(in_size - 1), 1);
+                weights[filter_position] = 1.0.as_();
             } else {
-                let r = if s_1.int == s_0.int + 1 {
-                    s_1.frac.as_() * de32
+                let wl = if s_l.frac == 0 {
+                    1.0.as_()
                 } else {
-                    1.as_()
+                    (!s_l.frac + 1).as_() * de32
                 };
-                let w1 = (r * inv_scale).min(1.as_());
-                let w0 = 1.as_() - w1;
-                (s_0.int, s_0.int + 2, w0, w1)
-            };
-
-            local_filters[0] = weight0;
-            local_filters[1] = weight1;
-
-            end = end.min(in_size);
-            let size = end - start;
-
-            if size == 0 {
-                assert!(start == in_size);
-                *bound = FilterBounds::new(in_size - 1, 1);
-                weights[filter_position] = 1.as_();
-            } else {
-                weights_sum += weight0;
-                if size > 1 {
-                    weights_sum += weight1;
-                }
-                *bound = FilterBounds::new(start, size);
-
-                if weights_sum != 0f32.as_() {
-                    let recpeq = 1f32.as_() / weights_sum;
-
-                    for (dst, src) in weights
-                        .iter_mut()
-                        .skip(filter_position)
-                        .take(size)
-                        .zip(local_filters.iter().take(size))
-                    {
-                        *dst = *src * recpeq;
-                    }
+                let wr = if s_r.frac == 0 {
+                    1.0.as_()
                 } else {
-                    weights[filter_position] = 1.as_();
-                }
+                    s_r.frac.as_() * de32
+                };
+
+                let local = &mut weights[filter_position..filter_position + (end - start)];
+
+                local[0] = wl * inv_scale;
+                local[1..(end - start) - 1].fill(inv_scale);
+                local[end - start - 1] = wr * inv_scale;
+                *bound = FilterBounds::new(start, end - start);
             }
 
             filter_position += kernel_size;
@@ -464,7 +448,7 @@ mod tests {
             ResamplingFunction::Area,
         ];
         for function in functions {
-            for (in_size, out_size) in [(16, 32), (100, 37), (37, 100), (5, 1)] {
+            for (in_size, out_size) in [(16, 32), (100, 99), (100, 37), (37, 100), (5, 1)] {
                 let filter = generate_weights::<f64>(
                     function,
                     FractIndex::from(0),
